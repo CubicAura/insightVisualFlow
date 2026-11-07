@@ -1,109 +1,126 @@
 # insightVisualFlow
 
-> **Status: blueprint locked, implementation starting.** Nothing in here is usable yet.
+> **Status: preview implementation.** The plugin scans the session cwd for source files and top-level exports and renders a read-only **Project Map (preview)** panel in the DSH Web UI. It is not a complete graph or decision store.
 
-A **project map** for DSH (DeepSeek Harness): semantic nodes bound to code anchors and conversation turns, so a human and an AI agent read the same cheap, honest model of the project.
+A **project map** for DSH (DeepSeek Harness): code-anchored nodes that a human and an AI agent can read from the same source of truth.
 
-Not a flowchart. A map — zoomable, searchable, anchored.
+## Current behavior
 
-## What it does
+- **Read-only scan** of the session cwd. If no session cwd is available, the Host falls back to `process.cwd()`.
+- **File nodes**: every `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs` file becomes a node with a relative path anchor.
+- **Symbol nodes**: top-level `export` declarations are scanned line by line:
+  - `export function` / `export async function` → `kind: 'function'`
+  - `export class` → `kind: 'class'`
+  - `export const|let|var ... =` → `kind: 'const'`
+  - `export default function|class` → `kind: 'function' | 'class'`
+  - `export { ... }` re-export lists are skipped.
+- **Flat node array** with `parent` expressing the file of each symbol; the panel renders files and indents their symbols.
+- **Limits**: 2000 files, depth 8, 2000 directory entries, 200 symbols per file. A hit limit sets `truncated: true`.
+- **Web panel**: `Project Map (preview)` in the left sidebar; rows for `project`, `source`, `session`, `nodes`; `Refresh`; loading/error/Retry states.
+- **Command**: `/visualflow-ping` returns `pong`. `visualflow.ping` is only the stable `definitionId`; DSH 0.2.1-rc.5 does not accept dots in slash-command names.
 
-- **Semantic map, not a file tree.** Nodes are capabilities and flow steps, not directories. A file path is just an anchor attribute of a node.
-- **Three-way binding.** Every node points to the exact code it describes *and* to the conversation turn where it was decided. Both directions, no manual bookkeeping.
-- **Structure is derived, decisions are kept.** The graph's shape is regenerated from code on every open (so it cannot rot); decisions — what was chosen, what was rejected, and why — are appended to a durable local store.
-- **Human approves, agent proposes.** The agent may only write `status`, `risk`, `decision` and `evidence`. Structure changes come from the code or from you. Adopt or reject — that is the whole loop.
+## Not in this preview
 
-## Design principles
+- Graph layout, zoom/pan, or search.
+- File watching, caching, or a persistent store.
+- Conversation-turn binding, decisions/evidence editing, or write-back.
+- Non-TS/JS parsing.
 
-1. **The map must always be true.** A drifted map is worse than no map, because saving context inherently means verifying less. Stale nodes are marked, never hidden.
-2. **Nothing the computer cannot re-derive is ever thrown away.** Decisions and intent are the only source of truth code cannot regenerate.
-3. **Zero writes to your project.** Everything lives in the plugin's own local storage; exporting into your repo is an explicit action you take.
+## Constraints
 
-## Not in v0.1
-
-Market/competitor intelligence, proactive "inspiration" suggestions, multi-user collaboration, cross-repo workspaces, precise non-TS/JS parsing, automatic refactor suggestions. See [docs/BLUEPRINT.md](docs/BLUEPRINT.md) §0.
-
-## Status & roadmap
-
-| Phase | Scope | Status |
-| --- | --- | --- |
-| M0 | Repository scaffold (README / .gitignore / package.json / blueprint) | done |
-| M1 | Data model, TS graph builder, local store, anchor validation (blueprint W1) | planned |
-| M2 | Map panel + node ↔ code ↔ conversation navigation (blueprint W2–W3) | planned |
-| M3 | Write-back loop, session delta, `v0.1.0` release (blueprint W4) | planned |
-
-Architecture lives in [docs/BLUEPRINT.md](docs/BLUEPRINT.md). If code and blueprint disagree, the blueprint is the bug report.
+- Four plugin files, no build step, no third-party dependencies, no JSX.
+- Only public DSH APIs; no patching of host internals.
+- The scanner never writes to the project.
 
 ## Requirements
 
-- DSH: TBD — the exact tested version will be pinned here once verified.
-- Node.js: `^22.19.0 || >=24.0.0` (provisional; confirmed before the first release).
-
-A plugin-version ↔ DSH-version compatibility table will be added with the first release.
+- DSH: `0.2.1-rc.5` (tested).
+- Node.js: `^22.19.0 || >=24.0.0`.
 
 ## Install
 
-Not available yet. Commands will be documented here once the plugin can be loaded.
+Install the local plugin directory through Plugin Manager's `install_bundle` (directory: `C:\DSH\visualFlow`). The desktop profile records it as:
 
-Expect `dsh plugin add <package>` once the first build exists — the plugin ships a `cordis.patch.yml` and a Web client entry, following the standard DSH plugin layout.
+```json
+"insight-visual-flow": "link:C:/DSH/visualFlow"
+```
 
-## Usage / Configuration
+and adds `insight-visual-flow` to `dsh.profile.bundles`. Remove it with `remove_bundle`.
 
-TBD.
+## Permissions
+
+- The plugin only reads the session cwd and the contents of matching source files. It does not write to disk or make external network requests; the Web client only calls the local DSH `/api` transport.
+- `/api/visualflow/status` is a public exact Fetch route. It returns `bound`, `source`, `sessionIdSeen`, the node list with relative anchors, and counts. It does not return the Host cwd or any absolute path.
+- The command users can type is `/visualflow-ping`; `visualflow.ping` is only the `definitionId`.
+
+## Known issues
+
+- On DSH `0.2.1-rc.5`, `connection.rpc.handle` throws
+  `cannot get property "webServer" without inject`. The current implementation keeps the custom-channel attempt and relies on the public `/api/visualflow/status` exact Fetch route as the fallback.
+
+## Usage
+
+1. Open the DSH Web GUI and click **Project Map (preview)** in the left sidebar.
+2. The panel shows the current binding state, source, whether a non-empty `sessionId` reached the Host, and the node count.
+3. File rows read `title — relative/path:line`; symbol rows are indented and read `name — kind — 第 N 行`.
+4. Use **Refresh** to rescan. There is no configuration.
+5. In the composer, `/visualflow-ping` returns `pong`.
 
 ## Development
 
+- Runtime files: `package.json`, `cordis.patch.yml`, `lib/index.js`, `lib/client.js`.
+- No build, no `node_modules`, no JSX.
+- Syntax check:
+
 ```bash
-# TODO: local setup, build and reload commands
+node --check lib/index.js
+node --check lib/client.js
 ```
 
-Notes:
-
-- `node_modules/`, build output and local secrets are git-ignored; do not force-add them.
-- The plugin only depends on DSH's public APIs — no patching of host internals.
-- Local data is written to `$DSH_HOME/storages/visualflow/`, never into the project being developed.
-- Before adding a feature, check it is not in the blueprint's non-goals list.
+- Install and reload through Plugin Manager.
 
 ## Repository layout
 
-```
-README.md            this file
-docs/BLUEPRINT.md    architecture, data model, MVP plan, open questions
-package.json         package manifest — placeholder until the first build
-.gitignore           ignore rules (dependencies, build output, secrets, logs)
+```text
+package.json          plugin package manifest
+cordis.patch.yml      bundle patch: id visualflow.panel
+lib/index.js          Host half: RPC channel, status scan, ping command
+lib/client.js         Web client half: panel, hierarchy, Refresh
+README.md             this file
+docs/BLUEPRINT.md     design notes (not a statement of implemented features)
+.gitignore            ignore rules
 ```
 
 ## Naming
 
 - Repository: `insightVisualFlow`
-- npm package: `insight-visual-flow` — npm does not allow uppercase letters in package names.
+- npm package: `insight-visual-flow`
 - Positioning: call it a **project map**, never a "flowchart".
 
 ## Contributing
 
-The repository is private during development, so there is no public contribution flow yet.
-Once it goes public, changes will go through fork + pull request.
+This repository is private during development; there is no public contribution flow.
 
 ## License
 
-**TBD.** No license is granted yet and all rights are reserved.
-
-A license (MIT or Apache-2.0) will be chosen and committed **before** the repository becomes public.
-Until then, nobody may copy, modify or redistribute this code.
+**TBD.** No license is granted yet and all rights are reserved. Nobody may copy, modify, or redistribute this code.
 
 ---
 
 ## 中文说明
 
-- **定位**：一个 DSH（DeepSeek Harness）插件，为项目提供一张**语义地图**——节点绑定到代码锚点和对话轮次，人和 AI 读同一份便宜且诚实的模型。
-- **不是流程图**，是地图：可缩放、可搜索、有锚点、分层级（L0 大节点 → L1 子系统 → L2 流程步 → L3 代码单元）。
-- **三位一体**：任意节点可直接定位到对应代码行，也可定位到做出该决定的对话轮次，双向皆可。
-- **双源模型**：结构每次从代码重新推导（所以不会腐烂）；决策、否决理由、当时的限制写入本地沉淀区——这些信息代码里永远不存在。
-- **人只做两件事**：采纳、否决。写入由 agent 完成，且只允许 `status / risk / decision / evidence` 四类字段。
-- **零写入用户项目**：所有数据存在 `$DSH_HOME/storages/visualflow/`，需要进仓库时由你手动导出。
-- **当前状态**：仅完成仓库占位与蓝图（[docs/BLUEPRINT.md](docs/BLUEPRINT.md)），尚无可用代码，请勿依赖。
-- **v0.1 不做**：市场/竞品情报、主动灵感推荐、多人协作、跨仓库、非 TS/JS 精确解析。
-- **命名**：仓库名 `insightVisualFlow`；npm 包名使用小写连字符 `insight-visual-flow`；对外称“项目地图”。
-- **许可证**：暂未确定，**公开前必须补齐**；在此之前默认保留所有权利，他人无权使用。
-- **协作**：开发阶段为私有仓库，暂不接受外部 PR；转公开后走 fork + PR 流程。
-- **版本**：当前 `0.0.0` 仅表示占位，首次可用发布将为 `v0.1.0`。
+- **定位**：一个 DSH 插件，为项目提供只读的 **Project Map (preview)** 面板：文件节点和顶层导出符号都带相对代码锚点。
+- **当前实现**：
+  - 只读扫描会话 cwd；拿不到会话 cwd 时回退 Host 的 `process.cwd()`。
+  - 文件节点：`.ts/.tsx/.js/.jsx/.mjs/.cjs`。
+  - 符号节点：行首 `export function/class/const/let/var/default function|class`；`export { ... }` 跳过。
+  - 上限：2000 文件、深度 8、单目录 2000 项、单文件 200 符号；超限标记 `truncated`。
+  - 面板显示 `project / source / session / nodes`，文件行 `title — 文件:行`，符号行缩进显示 `name — kind — 第 N 行`。
+- **不在本预览**：图布局、缩放/搜索、文件监听、缓存、决策存储、对话轮次绑定、非 TS/JS 解析。
+- **要求**：DSH `0.2.1-rc.5`（实测）；Node `^22.19.0 || >=24.0.0`。
+- **安装**：通过 Plugin Manager 的 `install_bundle` 安装本地目录 `C:\DSH\visualFlow`；desktop profile 记录为 `"insight-visual-flow": "link:C:/DSH/visualFlow"`，并加入 `dsh.profile.bundles`。用 `remove_bundle` 卸载。
+- **权限**：只读扫描会话 cwd 和源文件内容，不写盘、不发起外部网络请求；Web 客户端只调用本地 DSH 的 `/api` 传输。`/api/visualflow/status` 是公开 exact Fetch 路由，返回 `bound/source/sessionIdSeen`、节点列表（仅相对锚点）和计数；不返回 Host cwd 或任何绝对路径。
+- **命令**：实际命令是 `/visualflow-ping`；`visualflow.ping` 只是 `definitionId`。
+- **已知问题**：DSH `0.2.1-rc.5` 上 `connection.rpc.handle` 抛
+  `cannot get property "webServer" without inject`；当前依赖 `/api/visualflow/status` 兜底。
+- **命名与许可**：仓库名 `insightVisualFlow`，npm 包名 `insight-visual-flow`；许可证仍为 **TBD**，在补齐前保留所有权利。
