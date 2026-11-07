@@ -1,0 +1,15 @@
+{
+  "name": "insight-visual-flow",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A DSH (DeepSeek Harness) plugin. Work in progress - repository scaffold only.",
+  "license": "UNLICENSED",
+  "keywords": [
+    "dsh",
+    "dsh-plugin"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/CubicAura/insightVisualFlow.git"
+  }
+}
